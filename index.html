@@ -38,6 +38,8 @@ body{margin:0;background:#f2f5f8}
   .gd.gd-print{background:#fff;padding:0}
   .gd.gd-print h1,.gd.gd-print .cols{display:none}
   .gd.gd-print .printarea{display:block;color:#000;font-size:13px}
+  .gd .printarea .pg{page-break-after:always;break-after:page}
+  .gd .printarea .pg:last-child{page-break-after:auto;break-after:auto}
   .gd .printarea h3{margin:0 0 6px}
   .gd .printarea table{width:100%;border-collapse:collapse;margin-bottom:10px}
   .gd .printarea td,.gd .printarea th{border:1px solid #666;padding:3px 5px}
@@ -58,6 +60,7 @@ body{margin:0;background:#f2f5f8}
      <option value="short">Fall 2</option>
      <option value="sensorLow">Fall 3</option>
    </select>
+   <button class="sec" data-act="reset">Diesen Fall zurücksetzen</button>
    <p style="font-size:14px"><b>Auftrag:</b> Ein Kunde bringt seinen SEAT Ibiza in die Werkstatt und beanstandet die Motortemperaturanzeige. Dein Geselle bittet dich, den Motortemperaturgeber zu überprüfen und die Ursache einzugrenzen. Prüfe auch, ob überhaupt ein Fehler vorliegt.</p>
   </div>
 
@@ -167,10 +170,12 @@ body{margin:0;background:#f2f5f8}
 
    <div data-id="exportWrap" class="hide exp">
      <b>Ergebnis exportieren</b>
-     <input type="text" data-id="name" placeholder="Name (optional)">
+     <div data-id="solvedInfo" style="font-size:13px;margin:4px 0"></div>
+     <input type="text" data-id="name" placeholder="Name (Pflicht)">
+     <input type="text" data-id="klasse" placeholder="Klasse (Pflicht)">
      <button data-act="pdf">Als PDF speichern</button>
      <button class="sec" data-act="txt">Als Text kopieren</button>
-     <div style="font-size:12px;margin-top:4px">PDF: Im Druckdialog „Als PDF speichern“ wählen.</div>
+     <div style="font-size:12px;margin-top:4px">Der Export enthält alle richtig gelösten Fälle. PDF: Im Druckdialog „Als PDF speichern“ wählen, jeder Fall ist eine eigene Seite.</div>
      <textarea data-id="exportTxt" class="hide" style="height:150px" readonly></textarea>
    </div>
   </div>
@@ -195,8 +200,34 @@ var NODES={
  GND:{x:90,y:280,t:"Fahrzeugmasse",lx:104,ly:284,a:"start"}
 };
 var LABEL={V5:"+5 V",S54:"SG Pin 54",S74:"SG Pin 74",G4:"Geber Pin 4",G3:"Geber Pin 3",GND:"Fahrzeugmasse"};
-var fault='ok',log=[],tippShown=0,versuche=0,hilfeGenutzt=false;
+var CASES=['ok','short','sensorLow'];
+var CNAME={ok:'Fall 1',short:'Fall 2',sensorLow:'Fall 3'};
+var STORE='gdDiagnoseStand';
+function def(){return {log:[],diag:'',begr:'',kunde:'',aus:false,temp:20,modus:'V',red:'S54',black:'S74',versuche:0,hilfe:false,tipp:0,solved:false,fb:'',hw:false,hb:false};}
+var S={ok:def(),short:def(),sensorLow:def()};
+var cur='ok',fault='ok',log=S.ok.log;
 
+/* ---------- Speichern ---------- */
+function save(){
+  var s=S[cur];
+  s.diag=q('diag').value;s.begr=q('begr').value;s.kunde=q('kunde').value;
+  s.aus=q('ausgebaut').checked;s.temp=+q('temp').value;s.modus=q('modus').value;
+  s.red=q('selRed').value;s.black=q('selBlack').value;
+}
+function persist(){
+  try{localStorage.setItem(STORE,JSON.stringify({cur:cur,S:S,name:q('name').value,klasse:q('klasse').value}));}catch(e){}
+}
+function restore(){
+  try{
+    var d=JSON.parse(localStorage.getItem(STORE)||'null');
+    if(!d)return;
+    CASES.forEach(function(k){if(d.S&&d.S[k]){var n=def(),o=d.S[k];for(var p in n){if(o[p]!==undefined)n[p]=o[p];}S[k]=n;}});
+    if(CASES.indexOf(d.cur)>-1)cur=d.cur;
+    q('name').value=d.name||'';q('klasse').value=d.klasse||'';
+  }catch(e){}
+}
+
+/* ---------- Modell ---------- */
 function lnR(T){
   var s1=Math.log(pts[0][1]/pts[1][1])/5, s2=Math.log(pts[1][1]/pts[2][1])/5;
   if(T<=20) return Math.log(pts[0][1])+(20-T)*s1;
@@ -222,34 +253,49 @@ function tempEst(VS){
   for(var i=0;i<50;i++){m=(lo+hi)/2;if(Uof(m)>VS)lo=m;else hi=m;}
   return (lo+hi)/2;
 }
+
+/* ---------- Aufbau ---------- */
 function init(){
   var r=q('selRed'),b=q('selBlack'),g=q('nodes'),k,n,h='';
   for(k in NODES){r.add(new Option(LABEL[k],k));b.add(new Option(LABEL[k],k));}
-  r.value='S54';b.value='S74';
   for(k in NODES){
     n=NODES[k];
     h+='<g class="node" data-node="'+k+'"><circle data-c="'+k+'" cx="'+n.x+'" cy="'+n.y+'" r="9" fill="#fff" stroke="#17436b" stroke-width="2"/><text x="'+n.lx+'" y="'+n.ly+'" text-anchor="'+n.a+'" fill="#17436b" style="pointer-events:none">'+n.t+'</text></g>';
   }
   g.innerHTML=h;
-  newCase();
+  restore();
+  load();
 }
-function newCase(){
-  fault=q('fall').value;
-  log=[];tippShown=0;versuche=0;hilfeGenutzt=false;
-  q('feedback').innerHTML='';q('diag').value='';q('begr').value='';q('kunde').value='';
-  q('ausgebaut').checked=false;q('temp').value=20;q('modus').value='V';
-  q('tipp').innerHTML='';
-  q('hilfeWrap').className='hide';q('hilfeBox').className='hide';q('hilfeBtn').textContent='Hilfen einblenden';
-  q('exportWrap').className='hide exp';q('exportTxt').className='hide';q('exportTxt').value='';
-  renderLog();render();
+function load(){
+  var s=S[cur];
+  fault=cur;log=s.log;
+  q('fall').value=cur;
+  q('diag').value=s.diag;q('begr').value=s.begr;q('kunde').value=s.kunde;
+  q('ausgebaut').checked=s.aus;q('temp').value=s.temp;q('modus').value=s.modus;
+  q('selRed').value=s.red;q('selBlack').value=s.black;
+  q('exportTxt').className='hide';q('exportTxt').value='';
+  applyUI();renderLog();render();
 }
-function tipp(){
+function applyUI(){
+  var s=S[cur];
+  q('feedback').innerHTML=s.fb;
+  q('hilfeWrap').className=s.hw?'':'hide';
+  q('hilfeBox').className=s.hb?'':'hide';
+  q('hilfeBtn').textContent=s.hb?'Hilfen ausblenden':'Hilfen einblenden';
   var t=["Tipp 1: Bei steigender Temperatur sinkt der NTC-Widerstand, also auch die Spannung über dem Geber.",
    "Tipp 2: Vergleiche die Spannung direkt am Geber (Pin 4 gegen Pin 3) mit der Spannung am Steuergerät (Pin 54 gegen Pin 74). Sind beide gleich?",
    "Tipp 3: Messe den Widerstand des ausgebauten Gebers und vergleiche mit dem Erwartungswert (ca. 0,9 kΩ bei 20 °C)."];
-  tippShown=Math.min(tippShown+1,3);
-  q('tipp').innerHTML=t.slice(0,tippShown).join('<br>');
+  q('tipp').innerHTML=t.slice(0,s.tipp).join('<br>');
+  var solved=CASES.filter(function(k){return S[k].solved;});
+  q('exportWrap').className=solved.length?'exp':'hide exp';
+  q('solvedInfo').textContent='Gelöst: '+solved.map(function(k){return CNAME[k];}).join(', ');
 }
+function resetCase(){
+  if(!confirm('Diesen Fall wirklich zurücksetzen? Protokoll und Texte gehen verloren.'))return;
+  S[cur]=def();load();persist();
+}
+
+/* ---------- Messen ---------- */
 function read(){
   var m=q('modus').value,c=circuit(),rd=q('selRed').value,bk=q('selBlack').value;
   var txt='–',warn='',val='',p='';
@@ -292,8 +338,8 @@ function renderLog(){
   q('logT').innerHTML='<tr><th>#</th><th>Messung</th><th>Punkte</th><th>T</th><th>Wert</th></tr>'+
    log.map(function(l,i){return '<tr><td>'+(i+1)+'</td><td>'+l.nm+'</td><td>'+l.p+'</td><td>'+l.T+'</td><td>'+l.v+'</td></tr>';}).join('');
 }
-function logText(){
-  return log.map(function(l,i){return (i+1)+'. '+l.nm+' | '+l.p+' | '+l.T+' | '+l.v;}).join('\n');
+function logTextOf(lg){
+  return lg.map(function(l,i){return (i+1)+'. '+l.nm+' | '+l.p+' | '+l.T+' | '+l.v;}).join('\n');
 }
 function copyText(s,fallbackBox){
   function fb(){
@@ -305,87 +351,116 @@ function copyText(s,fallbackBox){
     navigator.clipboard.writeText(s).then(function(){alert('Text kopiert. Du kannst ihn jetzt woanders einfügen.');},fb);
   }else{fb();}
 }
-function kopieren(){copyText(logText(),null);}
+
+/* ---------- Diagnose ---------- */
 function abgeben(){
-  var d=q('diag').value,fb=q('feedback');
-  if(!d){fb.innerHTML='<span class="warn">Bitte wähle eine Ursache.</span>';return;}
-  versuche++;
+  var d=q('diag').value,s=S[cur];
+  if(!d){q('feedback').innerHTML='<span class="warn">Bitte wähle eine Ursache.</span>';return;}
+  save();
+  s.versuche++;
   var ok=(d===fault),h;
   if(ok){
     h='<b class="ok">✅ Richtig diagnostiziert.</b> <span class="tag">Messungen: '+log.length+'</span>';
     h+='<br><i>Selbstcheck:</i> Hast du mindestens eine andere mögliche Ursache begründet ausgeschlossen? Ist deine Kundeninformation ohne Fachbegriffe verständlich?';
-    q('hilfeWrap').className='hide';
-    q('exportWrap').className='exp';
+    s.solved=true;s.hw=false;
   }else{
     h='<b style="color:#b00020">❌ Noch nicht richtig.</b> <span class="tag">Messungen: '+log.length+'</span>';
     h+='<br>Überlege: Welche Messwerte passen nicht zu deiner Ursache? Vergleiche mit den Sollwerten und prüfe, ob du Geber und Leitung getrennt betrachtet hast.';
-    q('hilfeWrap').className='';
-    q('exportWrap').className='hide exp';
+    s.solved=false;s.hw=true;
   }
-  fb.innerHTML=h;
+  s.fb=h;
+  applyUI();persist();
+}
+
+/* ---------- Export ---------- */
+function diagText(v){
+  var o=q('diag').querySelectorAll('option'),i;
+  for(i=0;i<o.length;i++){if(o[i].value===v)return o[i].text;}
+  return '–';
 }
 function exportData(){
-  var d=q('diag'),dtxt=d.options[d.selectedIndex].text;
-  var fall=q('fall').options[q('fall').selectedIndex].text;
-  var name=q('name').value.trim()||'–';
+  save();
+  var name=q('name').value.trim(),klasse=q('klasse').value.trim();
   var datum=new Date().toLocaleDateString('de-DE');
-  var begr=q('begr').value.trim()||'–',kunde=q('kunde').value.trim()||'–';
-  var text='DIAGNOSEPROTOKOLL – Motortemperaturgeber\n'+
-    'Name: '+name+'\nDatum: '+datum+'\nAuftrag: '+fall+'\n\n'+
-    'MESSPROTOKOLL\n'+(log.length?logText():'(keine Messungen)')+'\n\n'+
-    'DIAGNOSE\n'+dtxt+'\n\n'+
-    'BEGRÜNDUNG\n'+begr+'\n\n'+
-    'KUNDENINFORMATION\n'+kunde+'\n\n'+
-    'Diagnoseversuche: '+versuche+(hilfeGenutzt?' (Hilfen genutzt)':'');
-  var rows=log.map(function(l,i){return '<tr><td>'+(i+1)+'</td><td>'+esc(l.nm)+'</td><td>'+esc(l.p)+'</td><td>'+esc(l.T)+'</td><td>'+esc(l.v)+'</td></tr>';}).join('');
-  var html='<h3>Diagnoseprotokoll – Motortemperaturgeber</h3>'+
-    '<p><b>Name:</b> '+esc(name)+' &nbsp; <b>Datum:</b> '+datum+' &nbsp; <b>Auftrag:</b> '+esc(fall)+'</p>'+
-    '<h3>Messprotokoll</h3><table><tr><th>#</th><th>Messung</th><th>Punkte</th><th>T</th><th>Wert</th></tr>'+(rows||'<tr><td colspan="5">keine Messungen</td></tr>')+'</table>'+
-    '<h3>Diagnose</h3><p>'+esc(dtxt)+'</p>'+
-    '<h3>Begründung</h3><p>'+esc(begr)+'</p>'+
-    '<h3>Kundeninformation</h3><p>'+esc(kunde)+'</p>'+
-    '<p>Diagnoseversuche: '+versuche+(hilfeGenutzt?' (Hilfen genutzt)':'')+'</p>';
+  var text='',html='';
+  var solved=CASES.filter(function(k){return S[k].solved;});
+  solved.forEach(function(k,idx){
+    var s=S[k];
+    var begr=(s.begr||'').trim()||'–',kunde=(s.kunde||'').trim()||'–';
+    text+=(idx?'\n\n==============================\n\n':'')+
+      'DIAGNOSEPROTOKOLL – Motortemperaturgeber\n'+
+      'Name: '+name+'\nKlasse: '+klasse+'\nDatum: '+datum+'\nAuftrag: '+CNAME[k]+'\n\n'+
+      'MESSPROTOKOLL\n'+(s.log.length?logTextOf(s.log):'(keine Messungen)')+'\n\n'+
+      'DIAGNOSE\n'+diagText(s.diag)+'\n\n'+
+      'BEGRÜNDUNG\n'+begr+'\n\n'+
+      'KUNDENINFORMATION\n'+kunde+'\n\n'+
+      'Diagnoseversuche: '+s.versuche+(s.hilfe?' (Hilfen genutzt)':'');
+    var rows=s.log.map(function(l,i){return '<tr><td>'+(i+1)+'</td><td>'+esc(l.nm)+'</td><td>'+esc(l.p)+'</td><td>'+esc(l.T)+'</td><td>'+esc(l.v)+'</td></tr>';}).join('');
+    html+='<div class="pg"><h3>Diagnoseprotokoll – Motortemperaturgeber</h3>'+
+      '<p><b>Name:</b> '+esc(name)+' &nbsp; <b>Klasse:</b> '+esc(klasse)+' &nbsp; <b>Datum:</b> '+datum+' &nbsp; <b>Auftrag:</b> '+CNAME[k]+'</p>'+
+      '<h3>Messprotokoll</h3><table><tr><th>#</th><th>Messung</th><th>Punkte</th><th>T</th><th>Wert</th></tr>'+(rows||'<tr><td colspan="5">keine Messungen</td></tr>')+'</table>'+
+      '<h3>Diagnose</h3><p>'+esc(diagText(s.diag))+'</p>'+
+      '<h3>Begründung</h3><p>'+esc(begr)+'</p>'+
+      '<h3>Kundeninformation</h3><p>'+esc(kunde)+'</p>'+
+      '<p>Diagnoseversuche: '+s.versuche+(s.hilfe?' (Hilfen genutzt)':'')+'</p></div>';
+  });
   return {text:text,html:html};
 }
+function checkName(){
+  if(!q('name').value.trim()||!q('klasse').value.trim()){
+    alert('Bitte trage Name und Klasse ein.');return false;
+  }
+  return true;
+}
 function pdf(){
+  if(!checkName())return;
   var e=exportData();
   q('printarea').innerHTML=e.html;
   root.classList.add('gd-print');
   window.print();
 }
 window.addEventListener('afterprint',function(){root.classList.remove('gd-print');});
+
+/* ---------- Ereignisse ---------- */
 root.addEventListener('click',function(e){
   var t=e.target,nd=t.closest?t.closest('[data-node]'):null;
   if(nd){
     var k=nd.getAttribute('data-node'),sp=root.querySelector('input[name="gdsp"]:checked').value;
     if(sp==='red'){q('selRed').value=k;root.querySelector('input[name="gdsp"][value="black"]').checked=true;}
     else{q('selBlack').value=k;root.querySelector('input[name="gdsp"][value="red"]').checked=true;}
-    render();return;
+    render();save();persist();return;
   }
   var a=t.getAttribute&&t.getAttribute('data-act');
   if(!a)return;
-  if(a==='messen')messen();
-  else if(a==='kopieren')kopieren();
-  else if(a==='leeren'){log=[];renderLog();}
-  else if(a==='abgeben')abgeben();
-  else if(a==='tipp'){hilfeGenutzt=true;tipp();}
-  else if(a==='pdf')pdf();
-  else if(a==='txt')copyText(exportData().text,q('exportTxt'));
+  var s=S[cur];
+  if(a==='messen'){messen();}
+  else if(a==='kopieren'){copyText(logTextOf(log),null);}
+  else if(a==='leeren'){log.length=0;renderLog();}
+  else if(a==='abgeben'){abgeben();return;}
+  else if(a==='reset'){resetCase();return;}
+  else if(a==='tipp'){s.hilfe=true;s.tipp=Math.min(s.tipp+1,3);applyUI();}
+  else if(a==='pdf'){pdf();}
+  else if(a==='txt'){if(checkName())copyText(exportData().text,q('exportTxt'));}
   else if(a==='hilfe'){
-    var box=q('hilfeBox'),hidden=box.className.indexOf('hide')>-1;
-    box.className=hidden?'':'hide';
-    if(hidden)hilfeGenutzt=true;
-    q('hilfeBtn').textContent=hidden?'Hilfen ausblenden':'Hilfen einblenden';
+    s.hb=!s.hb;if(s.hb)s.hilfe=true;applyUI();
   }
+  save();persist();
 });
 root.addEventListener('change',function(e){
   var id=e.target.getAttribute('data-id');
-  if(id==='fall')newCase();
-  else if(id==='name'||id==='diag'){/* nichts */}
-  else render();
+  if(id==='fall'){
+    save();
+    cur=q('fall').value;
+    load();persist();return;
+  }
+  if(id==='name'||id==='klasse'){persist();return;}
+  render();save();persist();
 });
 root.addEventListener('input',function(e){
-  if(e.target.getAttribute('data-id')==='temp')render();
+  var id=e.target.getAttribute('data-id');
+  if(id==='temp')render();
+  if(id==='name'||id==='klasse'){persist();return;}
+  save();persist();
 });
 init();
 })();
